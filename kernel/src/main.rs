@@ -3,6 +3,7 @@
 
 mod framebuffer;
 mod gdt;
+mod idt;
 mod memmap;
 mod pmm;
 mod serial;
@@ -31,6 +32,7 @@ pub extern "C" fn _start() -> ! {
     memmap::print_memory_map();
     pmm::init();
     gdt::init();
+    idt::init();
 
     framebuffer::draw_rect(80, 60, 240, 120, 0x003B82F6);
 
