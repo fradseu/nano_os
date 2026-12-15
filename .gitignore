@@ -1,0 +1,10 @@
+# Saida de compilacao do Rust: gerada a cada build, nao vai para o git
+/kernel/target/
+/target/
+
+# Imagens geradas pelo run.sh (sao reconstruidas a cada execucao)
+/iso_root/
+*.iso
+
+# Logs do QEMU usados para depurar
+*.log

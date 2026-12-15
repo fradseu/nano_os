@@ -70,3 +70,13 @@ pub fn write_u64_hex(mut n: u64) {
         write_byte(buf[i]);
     }
 }
+// Permite usar write!/writeln! (a formatacao do core, com {}) direto na serial.
+// E o que deixa o panic imprimir arquivo, linha e mensagem.
+pub struct Serial;
+
+impl core::fmt::Write for Serial {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        crate::serial::write_str(s);
+        Ok(())
+    }
+}

@@ -19,4 +19,13 @@ xorriso -as mkisofs -b boot/limine-bios-cd.bin \
 
 ./limine/limine bios-install nano_os.iso
 
-qemu-system-x86_64 -cdrom nano_os.iso -serial stdio -display none
+# RAIOX=1 ./run.sh grava em qemu-int.log cada interrupcao e excecao que a CPU
+# dispara (o "raio-X" das aulas). Deixa o boot um pouco mais lento.
+EXTRA=()
+if [ "${RAIOX:-0}" = "1" ]; then
+    EXTRA+=(-d int,cpu_reset -D qemu-int.log)
+fi
+
+# -no-reboot: num triple fault o QEMU para, em vez de reiniciar em loop e
+# esconder o erro.
+qemu-system-x86_64 -cdrom nano_os.iso -serial stdio -display none -no-reboot "${EXTRA[@]}"

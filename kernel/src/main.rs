@@ -7,6 +7,7 @@ mod memmap;
 mod pmm;
 mod serial;
 
+use core::fmt::Write;
 use core::panic::PanicInfo;
 use limine::BaseRevision;
 
@@ -18,6 +19,15 @@ static BASE_REVISION: BaseRevision = BaseRevision::new();
 pub extern "C" fn _start() -> ! {
     serial::init();
     serial::write_str("nano_os: kernel iniciado\n");
+
+    // O Limine marca aqui se entendeu a revisao do protocolo que pedimos.
+    // Se nao entendeu, as respostas dele (mapa de memoria, framebuffer) nao
+    // sao confiaveis: melhor parar avisando do que seguir com dados errados.
+    if !BASE_REVISION.is_supported() {
+        serial::write_str("nano_os: o Limine nao suporta a revisao pedida, parando\n");
+        parar();
+    }
+
     memmap::print_memory_map();
     pmm::init();
     gdt::init();
@@ -30,6 +40,12 @@ pub extern "C" fn _start() -> ! {
         serial::write_str("\n");
     }
 
+    parar();
+}
+
+// Dorme a CPU para sempre: hlt espera a proxima interrupcao em vez de gastar
+// ciclos num loop vazio.
+fn parar() -> ! {
     loop {
         unsafe {
             core::arch::asm!("hlt", options(nomem, nostack));
@@ -38,11 +54,9 @@ pub extern "C" fn _start() -> ! {
 }
 
 #[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
-    serial::write_str("nano_os: PANIC!\n");
-    loop {
-        unsafe {
-            core::arch::asm!("hlt", options(nomem, nostack));
-        }
-    }
+fn panic(info: &PanicInfo) -> ! {
+    // O PanicInfo ja sabe se formatar: "panicked at arquivo:linha:coluna:"
+    // seguido da mensagem. Assim o panic diz ONDE e POR QUE aconteceu.
+    let _ = writeln!(serial::Serial, "nano_os: PANIC! {info}");
+    parar();
 }

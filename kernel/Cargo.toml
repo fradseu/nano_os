@@ -14,3 +14,10 @@ panic = "abort"
 
 [dependencies]
 limine = "0.5"
+
+# O binario do kernel nao tem testes nem benchmarks: sem std nao ha o
+# framework de testes padrao, e o cargo test quebraria sem isso.
+[[bin]]
+name = "kernel"
+test = false
+bench = false
