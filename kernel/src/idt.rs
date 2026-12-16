@@ -16,7 +16,11 @@ use core::fmt::Write;
 use core::mem::size_of;
 
 use crate::serial::{self, Serial};
-use crate::{pic, relogio, tss};
+use crate::{pic, relogio, teclado, tss};
+
+// Vetor de cada aparelho: a IRQ n do PIC chega no vetor VETOR_BASE + n.
+const VETOR_RELOGIO: u64 = pic::VETOR_BASE as u64; // IRQ 0
+const VETOR_TECLADO: u64 = pic::VETOR_BASE as u64 + 1; // IRQ 1
 
 // Uma entrada tem 16 bytes, no formato exigido pela Intel. O endereço do
 // tratador vem fatiado em três pedaços por herança da era 16/32 bits.
@@ -178,8 +182,9 @@ stub_sem_codigo!(excecao_18, 18);
 stub_sem_codigo!(excecao_19, 19);
 stub_sem_codigo!(excecao_20, 20);
 stub_com_codigo!(excecao_21, 21);
-// IRQ 0 (o relógio). Interrupção de hardware nunca tem código de erro.
-stub_sem_codigo!(irq_00, 32);
+// Interrupções de hardware nunca têm código de erro.
+stub_sem_codigo!(irq_00, 32); // relógio
+stub_sem_codigo!(irq_01, 33); // teclado
 
 pub fn init() {
     // A 9 (coprocessador antigo) e a 15 (reservada) nunca acontecem num
@@ -222,8 +227,10 @@ pub fn init() {
 
         // Mesmo jeito do laço acima: primeiro vira ponteiro de função, depois
         // número. Converter o nome da função direto para número é ambíguo.
-        let relogio: extern "C" fn() = irq_00;
-        (*idt)[pic::VETOR_BASE as usize].apontar(relogio as usize as u64);
+        let irqs: [(u64, extern "C" fn()); 2] = [(VETOR_RELOGIO, irq_00), (VETOR_TECLADO, irq_01)];
+        for (vetor, stub) in irqs {
+            (*idt)[vetor as usize].apontar(stub as usize as u64);
+        }
 
         let ponteiro = PonteiroTabela {
             limite: (size_of::<[EntradaIdt; 256]>() - 1) as u16,
@@ -237,7 +244,7 @@ pub fn init() {
         );
     }
 
-    serial::write_str("idt: carregada (20 excecoes da CPU, #DF na IST1, IRQ 0 no vetor 32)\n");
+    serial::write_str("idt: carregada (20 excecoes da CPU, #DF na IST1, IRQs 0 e 1 nos vetores 32 e 33)\n");
 }
 
 // sti = "set interrupt flag": a partir daqui a CPU aceita interrupções de
@@ -286,11 +293,20 @@ extern "C" fn entrada_comum() {
 
 extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
     // Interrupções de hardware primeiro: são as mais frequentes (100 por
-    // segundo só o relógio) e não são erro nenhum.
-    if ctx.vetor == pic::VETOR_BASE as u64 {
-        relogio::tique();
-        pic::fim_de_interrupcao(0);
-        return;
+    // segundo só o relógio) e não são erro nenhum. O despachante só decide
+    // QUEM atende; o trabalho de cada aparelho fica no módulo dele.
+    match ctx.vetor {
+        VETOR_RELOGIO => {
+            relogio::tique();
+            pic::fim_de_interrupcao(0);
+            return;
+        }
+        VETOR_TECLADO => {
+            teclado::ao_receber_irq();
+            pic::fim_de_interrupcao(1);
+            return;
+        }
+        _ => {}
     }
 
     let nome = NOMES.get(ctx.vetor as usize).copied().unwrap_or("desconhecida");

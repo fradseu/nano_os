@@ -4,12 +4,15 @@
 mod framebuffer;
 mod gdt;
 mod idt;
+mod layout;
+mod linha;
 mod memmap;
 mod pic;
 mod pmm;
 mod porta;
 mod relogio;
 mod serial;
+mod teclado;
 mod tss;
 
 use core::fmt::Write;
@@ -50,23 +53,31 @@ pub extern "C" fn _start() -> ! {
     // programado, IDT com tratador), só então o sti abre a porta.
     pic::init();
     relogio::init();
+    teclado::init();
     idt::ligar_interrupcoes();
 
-    // O kernel agora tem "batimento": a cada tique o hlt acorda, e uma vez por
-    // segundo mostramos quanto tempo passou desde que o relógio ligou.
-    let mut proximo_segundo = relogio::TIQUES_POR_SEGUNDO;
+    // O laço principal: dorme até a próxima interrupção (relógio ou teclado)
+    // e, ao acordar, esvazia a fila do teclado. Cada peça faz uma coisa:
+    // teclado = bytes, layout = byte vira letra, linha = letras viram linha.
+    let mut interpretador = layout::Interpretador::novo();
+    let mut linha = linha::Linha::nova();
     loop {
         unsafe {
             core::arch::asm!("hlt", options(nomem, nostack));
         }
-        let tiques = relogio::tiques();
-        if tiques >= proximo_segundo {
-            let _ = writeln!(
-                serial::Serial,
-                "relogio: {} s ({tiques} tiques)",
-                tiques / relogio::TIQUES_POR_SEGUNDO
-            );
-            proximo_segundo += relogio::TIQUES_POR_SEGUNDO;
+        while let Some(scancode) = teclado::ler_scancode() {
+            let Some(caractere) = interpretador.processar(scancode) else {
+                continue;
+            };
+            if let Some(texto) = linha.receber(caractere) {
+                let tiques = relogio::tiques();
+                let _ = writeln!(
+                    serial::Serial,
+                    "[{}.{:02} s] voce digitou: {texto}",
+                    tiques / relogio::TIQUES_POR_SEGUNDO,
+                    tiques % relogio::TIQUES_POR_SEGUNDO
+                );
+            }
         }
     }
 }

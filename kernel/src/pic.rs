@@ -7,7 +7,7 @@
 // Por isso o primeiro passo é "remapear": mandar as IRQs para 32..47, logo
 // depois das 32 exceções.
 
-use crate::porta::{esperar, outb};
+use crate::porta::{esperar, inb, outb};
 use crate::serial;
 
 const MESTRE_CMD: u16 = 0x20;
@@ -42,13 +42,28 @@ pub fn init() {
         outb(ESCRAVO_DADOS, 0x01);
         esperar();
 
-        // Máscaras: bit 1 = IRQ bloqueada. Por enquanto só o relógio (IRQ 0)
-        // passa; as outras entram quando tiverem tratador (o teclado é a 1).
-        outb(MESTRE_DADOS, 0b1111_1110);
-        outb(ESCRAVO_DADOS, 0b1111_1111);
+        // Máscaras: bit 1 = IRQ bloqueada. Começa tudo bloqueado; cada driver
+        // libera a sua linha no próprio init (veja liberar, abaixo).
+        outb(MESTRE_DADOS, 0xFF);
+        outb(ESCRAVO_DADOS, 0xFF);
     }
 
-    serial::write_str("pic: IRQs remapeadas para os vetores 32..47 (so a IRQ 0 liberada)\n");
+    serial::write_str("pic: IRQs remapeadas para os vetores 32..47 (todas bloqueadas)\n");
+}
+
+// Libera uma IRQ, mexendo só no bit dela: lê a máscara atual, zera o bit e
+// grava de volta. Assim o PIC não precisa saber quais aparelhos existem;
+// quem sabe é cada driver.
+pub fn liberar(irq: u8) {
+    let (porta, bit) = if irq < 8 { (MESTRE_DADOS, irq) } else { (ESCRAVO_DADOS, irq - 8) };
+    unsafe {
+        let mascara = inb(porta);
+        outb(porta, mascara & !(1 << bit));
+    }
+    // As IRQs do escravo chegam pela linha 2 do mestre: ela precisa estar aberta.
+    if irq >= 8 {
+        liberar(2);
+    }
 }
 
 // O PIC não manda a próxima interrupção enquanto não recebe o EOI da atual.

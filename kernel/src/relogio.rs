@@ -7,6 +7,7 @@
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use crate::pic;
 use crate::porta::outb;
 use crate::serial::Serial;
 
@@ -30,6 +31,7 @@ pub fn init() {
         outb(PIT_CANAL0, divisor as u8);
         outb(PIT_CANAL0, (divisor >> 8) as u8);
     }
+    pic::liberar(0);
 
     let _ = writeln!(
         Serial,
