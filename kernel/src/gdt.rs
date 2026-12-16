@@ -1,9 +1,12 @@
 use core::mem::size_of;
 
 use crate::serial;
+use crate::tss::{self, Tss};
 
 const KERNEL_CODE_SEL: u16 = 0x08;
 const KERNEL_DATA_SEL: u16 = 0x10;
+// O descritor da TSS ocupa as entradas 3 e 4 (16 bytes): seletor 3 * 8 = 0x18.
+const TSS_SEL: u16 = 0x18;
 
 #[repr(C, packed)]
 struct DescriptorTablePointer {
@@ -13,7 +16,7 @@ struct DescriptorTablePointer {
 
 #[repr(C, align(16))]
 struct Gdt {
-    entries: [u64; 3],
+    entries: [u64; 5],
 }
 
 // Descritor de codigo 64-bit (DPL=0, Present=1, Code=1, Readable=1, LongMode=1)
@@ -30,15 +33,40 @@ const fn data_segment_64() -> u64 {
     (access << 40) | (flags << 52)
 }
 
+// Descritor de TSS: um "segmento de sistema" de 16 bytes. O endereço da TSS
+// vem fatiado (bits 0..23, 24..31 e 32..63), herança da era 32 bits, igual ao
+// endereço do tratador na IDT.
+const fn tss_segment(base: u64) -> [u64; 2] {
+    let limit = (size_of::<Tss>() - 1) as u64;
+    let access: u64 = 0b1000_1001; // P=1, DPL=00, S=0 (sistema), tipo 1001 = TSS 64-bit livre
+    let low = (limit & 0xFFFF)
+        | ((base & 0xFF_FFFF) << 16)
+        | (access << 40)
+        | (((base >> 24) & 0xFF) << 56);
+    let high = base >> 32;
+    [low, high]
+}
+
+// As duas ultimas entradas so ganham valor no init: o endereco da TSS so e
+// conhecido em tempo de execucao.
 static mut GDT: Gdt = Gdt {
-    entries: [0, code_segment_64(), data_segment_64()],
+    entries: [0, code_segment_64(), data_segment_64(), 0, 0],
 };
 
 pub fn init() {
+    // A TSS precisa estar pronta antes de entrar na GDT. Chamando daqui, a
+    // ordem certa fica garantida e o main nem precisa saber dela.
+    let tss_base = tss::init();
+
     unsafe {
+        let gdt = &raw mut GDT;
+        let [tss_low, tss_high] = tss_segment(tss_base);
+        (*gdt).entries[3] = tss_low;
+        (*gdt).entries[4] = tss_high;
+
         let gdt_ptr = DescriptorTablePointer {
             limit: (size_of::<Gdt>() - 1) as u16,
-            base: core::ptr::addr_of!(GDT) as u64,
+            base: gdt as u64,
         };
 
         core::arch::asm!(
@@ -62,7 +90,11 @@ pub fn init() {
             out("rax") _,
             options(preserves_flags)
         );
+
+        // ltr = "load task register": diz a CPU qual descritor da GDT e a TSS.
+        // A partir daqui ela sabe onde estao as pilhas de emergencia.
+        core::arch::asm!("ltr {0:x}", in(reg) TSS_SEL, options(nostack, preserves_flags));
     }
 
-    serial::write_str("gdt: carregada (CS=0x08, DS/SS=0x10)\n");
+    serial::write_str("gdt: carregada (CS=0x08, DS/SS=0x10, TSS=0x18)\n");
 }

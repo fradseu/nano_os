@@ -7,6 +7,7 @@ mod idt;
 mod memmap;
 mod pmm;
 mod serial;
+mod tss;
 
 use core::fmt::Write;
 use core::panic::PanicInfo;

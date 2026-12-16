@@ -13,6 +13,7 @@ use core::fmt::Write;
 use core::mem::size_of;
 
 use crate::serial::{self, Serial};
+use crate::tss;
 
 // Uma entrada tem 16 bytes, no formato exigido pela Intel. O endereço do
 // tratador vem fatiado em três pedaços por herança da era 16/32 bits.
@@ -22,7 +23,7 @@ use crate::serial::{self, Serial};
 struct EntradaIdt {
     endereco_baixo: u16, // bits 0..15 do endereço do tratador
     seletor: u16,        // qual segmento de código usar (o 0x08 da nossa GDT)
-    ist: u8,             // pilha alternativa (0 = usar a pilha atual)
+    ist: u8,             // pilha de emergência: 0 = a atual, 1..7 = IST1..IST7 da TSS
     tipo: u8,            // presente? anel? tipo de porta?
     endereco_meio: u16,  // bits 16..31
     endereco_alto: u32,  // bits 32..63
@@ -53,6 +54,12 @@ impl EntradaIdt {
         // "Interrupt gate" desliga as interrupções ao entrar no tratador.
         self.tipo = 0x8E;
         self.reservado = 0;
+    }
+
+    // Pede à CPU que troque para a pilha IST n da TSS antes de empilhar
+    // qualquer coisa ao entrar neste tratador.
+    fn usar_pilha_de_emergencia(&mut self, ist: u8) {
+        self.ist = ist;
     }
 }
 
@@ -203,6 +210,11 @@ pub fn init() {
             (*idt)[vetor].apontar(stub as usize as u64);
         }
 
+        // O double fault acontece justamente quando a CPU não conseguiu
+        // entregar outra exceção, e o motivo mais comum é a pilha quebrada.
+        // Se ele usasse a mesma pilha, falharia de novo: triple fault, reset.
+        (*idt)[8].usar_pilha_de_emergencia(tss::IST_DOUBLE_FAULT);
+
         let ponteiro = PonteiroTabela {
             limite: (size_of::<[EntradaIdt; 256]>() - 1) as u16,
             base: idt as u64,
@@ -215,7 +227,7 @@ pub fn init() {
         );
     }
 
-    serial::write_str("idt: carregada (20 excecoes da CPU com tratador)\n");
+    serial::write_str("idt: carregada (20 excecoes da CPU com tratador, #DF na IST1)\n");
 }
 
 // Todos os stubs caem aqui. Não é uma função normal: "naked" = sem prólogo nem
@@ -265,6 +277,16 @@ extern "C" fn tratar_excecao(ctx: &mut Contexto) {
     let _ = writeln!(Serial, "\nEXCECAO {nome} (vetor {})", ctx.vetor);
     let _ = writeln!(Serial, "  RIP={:#x}  codigo de erro={:#x}", ctx.rip, ctx.codigo_erro);
     let _ = writeln!(Serial, "  RSP={:#x}  RFLAGS={:#x}  CS={:#x}", ctx.rsp, ctx.rflags, ctx.cs);
+
+    if ctx.vetor == 8 {
+        // O RSP acima é o da hora do erro (a pilha quebrada). Este aqui é o
+        // de agora: tem que cair dentro da pilha de emergência da TSS.
+        let rsp_agora: u64;
+        unsafe {
+            core::arch::asm!("mov {}, rsp", out(reg) rsp_agora, options(nomem, nostack, preserves_flags));
+        }
+        let _ = writeln!(Serial, "  tratador rodando na pilha de emergencia: RSP agora={rsp_agora:#x}");
+    }
 
     if ctx.vetor == 14 {
         // No page fault, o CR2 guarda o endereço que o código tentou acessar.
