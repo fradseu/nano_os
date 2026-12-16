@@ -8,12 +8,15 @@
 //   tentar de novo (o "Resume"). Só faz sentido se o tratador consertou a
 //   causa, como um page fault que mapeia a página que faltava. Ex.: #UD, #GP, #PF.
 // - abort: o estado ficou inconsistente e não há como voltar. Ex.: #DF.
+//
+// De 32 em diante vêm as interrupções de HARDWARE (IRQs), que o PIC entrega
+// nos vetores 32..47. Elas não são erro: são o mundo de fora pedindo atenção.
 
 use core::fmt::Write;
 use core::mem::size_of;
 
 use crate::serial::{self, Serial};
-use crate::tss;
+use crate::{pic, relogio, tss};
 
 // Uma entrada tem 16 bytes, no formato exigido pela Intel. O endereço do
 // tratador vem fatiado em três pedaços por herança da era 16/32 bits.
@@ -175,6 +178,8 @@ stub_sem_codigo!(excecao_18, 18);
 stub_sem_codigo!(excecao_19, 19);
 stub_sem_codigo!(excecao_20, 20);
 stub_com_codigo!(excecao_21, 21);
+// IRQ 0 (o relógio). Interrupção de hardware nunca tem código de erro.
+stub_sem_codigo!(irq_00, 32);
 
 pub fn init() {
     // A 9 (coprocessador antigo) e a 15 (reservada) nunca acontecem num
@@ -215,6 +220,11 @@ pub fn init() {
         // Se ele usasse a mesma pilha, falharia de novo: triple fault, reset.
         (*idt)[8].usar_pilha_de_emergencia(tss::IST_DOUBLE_FAULT);
 
+        // Mesmo jeito do laço acima: primeiro vira ponteiro de função, depois
+        // número. Converter o nome da função direto para número é ambíguo.
+        let relogio: extern "C" fn() = irq_00;
+        (*idt)[pic::VETOR_BASE as usize].apontar(relogio as usize as u64);
+
         let ponteiro = PonteiroTabela {
             limite: (size_of::<[EntradaIdt; 256]>() - 1) as u16,
             base: idt as u64,
@@ -227,7 +237,17 @@ pub fn init() {
         );
     }
 
-    serial::write_str("idt: carregada (20 excecoes da CPU com tratador, #DF na IST1)\n");
+    serial::write_str("idt: carregada (20 excecoes da CPU, #DF na IST1, IRQ 0 no vetor 32)\n");
+}
+
+// sti = "set interrupt flag": a partir daqui a CPU aceita interrupções de
+// hardware. Só pode ser chamado com a IDT carregada e o PIC remapeado; antes
+// disso, uma IRQ cairia num vetor sem tratador (ou num de exceção).
+pub fn ligar_interrupcoes() {
+    unsafe {
+        core::arch::asm!("sti", options(nomem, nostack));
+    }
+    serial::write_str("cpu: interrupcoes de hardware ligadas (sti)\n");
 }
 
 // Todos os stubs caem aqui. Não é uma função normal: "naked" = sem prólogo nem
@@ -260,11 +280,19 @@ extern "C" fn entrada_comum() {
         "pop rax",
         "add rsp, 16", // descarta vetor e código de erro: o iretq não os espera
         "iretq",
-        tratar = sym tratar_excecao,
+        tratar = sym tratar_interrupcao,
     );
 }
 
-extern "C" fn tratar_excecao(ctx: &mut Contexto) {
+extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
+    // Interrupções de hardware primeiro: são as mais frequentes (100 por
+    // segundo só o relógio) e não são erro nenhum.
+    if ctx.vetor == pic::VETOR_BASE as u64 {
+        relogio::tique();
+        pic::fim_de_interrupcao(0);
+        return;
+    }
+
     let nome = NOMES.get(ctx.vetor as usize).copied().unwrap_or("desconhecida");
 
     // O breakpoint é um trap: o RIP já aponta para depois do int3, então

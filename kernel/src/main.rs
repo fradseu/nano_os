@@ -5,7 +5,10 @@ mod framebuffer;
 mod gdt;
 mod idt;
 mod memmap;
+mod pic;
 mod pmm;
+mod porta;
+mod relogio;
 mod serial;
 mod tss;
 
@@ -43,7 +46,29 @@ pub extern "C" fn _start() -> ! {
         serial::write_str("\n");
     }
 
-    parar();
+    // Interrupções de hardware: primeiro tudo no lugar (PIC remapeado, relógio
+    // programado, IDT com tratador), só então o sti abre a porta.
+    pic::init();
+    relogio::init();
+    idt::ligar_interrupcoes();
+
+    // O kernel agora tem "batimento": a cada tique o hlt acorda, e uma vez por
+    // segundo mostramos quanto tempo passou desde que o relógio ligou.
+    let mut proximo_segundo = relogio::TIQUES_POR_SEGUNDO;
+    loop {
+        unsafe {
+            core::arch::asm!("hlt", options(nomem, nostack));
+        }
+        let tiques = relogio::tiques();
+        if tiques >= proximo_segundo {
+            let _ = writeln!(
+                serial::Serial,
+                "relogio: {} s ({tiques} tiques)",
+                tiques / relogio::TIQUES_POR_SEGUNDO
+            );
+            proximo_segundo += relogio::TIQUES_POR_SEGUNDO;
+        }
+    }
 }
 
 // Dorme a CPU para sempre: hlt espera a proxima interrupcao em vez de gastar
