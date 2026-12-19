@@ -1,12 +1,16 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod framebuffer;
 mod gdt;
+mod heap;
 mod hhdm;
 mod idt;
 mod layout;
 mod linha;
+mod lista_livre;
 mod memmap;
 mod paginacao;
 mod pic;
@@ -15,8 +19,10 @@ mod porta;
 mod relogio;
 mod serial;
 mod teclado;
+mod trava;
 mod tss;
 
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt::Write;
 use core::panic::PanicInfo;
 use limine::BaseRevision;
@@ -49,6 +55,13 @@ pub extern "C" fn _start() -> ! {
     if let Err(erro) = testar_paginacao() {
         let _ = writeln!(serial::Serial, "paginacao: o teste falhou: {erro:?}");
     }
+
+    // Sem heap, o primeiro Box derrubaria o kernel: melhor parar avisando.
+    if let Err(erro) = heap::init() {
+        let _ = writeln!(serial::Serial, "heap: nao consegui criar: {erro:?}, parando");
+        parar();
+    }
+    testar_heap();
 
     // Interrupções de hardware: primeiro tudo no lugar (PIC remapeado, relógio
     // programado, IDT com tratador), só então o sti abre a porta.
@@ -107,6 +120,31 @@ fn testar_paginacao() -> Result<(), paginacao::Erro> {
         "paginacao: {VIRT:#x} -> {fis:#x}, escrevi {VALOR:#x}, o espelho leu {lido:#x}"
     );
     Ok(())
+}
+
+// Prova, a cada boot, que o heap entrega e recebe de volta: usa os três tipos
+// que ele libera e confere que, no fim, tudo voltou a ser um pedaço livre só.
+fn testar_heap() {
+    let antes = heap::livres();
+    {
+        let numero = Box::new(42);
+        let quadrados: Vec<u64> = (1..=10).map(|n| n * n).collect();
+        let mut texto = String::from("nano");
+        texto.push_str("_os");
+        let _ = writeln!(
+            serial::Serial,
+            "heap: Box {numero}, Vec com soma {}, String \"{texto}\"",
+            quadrados.iter().sum::<u64>()
+        );
+    } // Aqui os três saem de cena e o Rust devolve a memória sozinho.
+    let depois = heap::livres();
+    let _ = writeln!(
+        serial::Serial,
+        "heap: {} bytes livres em {} pedaco(s), {}",
+        depois.1,
+        depois.0,
+        if antes == depois { "tudo devolvido" } else { "FALTOU devolver" }
+    );
 }
 
 // Dorme a CPU para sempre: hlt espera a proxima interrupcao em vez de gastar
