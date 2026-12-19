@@ -16,7 +16,7 @@ use core::fmt::Write;
 use core::mem::size_of;
 
 use crate::serial::{self, Serial};
-use crate::{pic, relogio, teclado, tss};
+use crate::{paginacao, pic, relogio, teclado, tss};
 
 // Vetor de cada aparelho: a IRQ n do PIC chega no vetor VETOR_BASE + n.
 const VETOR_RELOGIO: u64 = pic::VETOR_BASE as u64; // IRQ 0
@@ -346,6 +346,8 @@ extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
             if e & 1 != 0 { "violacao de protecao" } else { "pagina nao mapeada" },
             if e & 2 != 0 { "(escrita)" } else { "(leitura)" }
         );
+        // Em que andar das tabelas a tradução parou?
+        paginacao::mostrar_caminho(cr2);
     }
 
     // Fault ou abort: o RIP aponta para a instrução que falhou. Voltar sem

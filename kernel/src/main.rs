@@ -3,10 +3,12 @@
 
 mod framebuffer;
 mod gdt;
+mod hhdm;
 mod idt;
 mod layout;
 mod linha;
 mod memmap;
+mod paginacao;
 mod pic;
 mod pmm;
 mod porta;
@@ -43,10 +45,9 @@ pub extern "C" fn _start() -> ! {
 
     framebuffer::draw_rect(80, 60, 240, 120, 0x003B82F6);
 
-    if let Some(p1) = pmm::alloc_pages(1) {
-        serial::write_str("pmm: pagina 1 = ");
-        serial::write_u64_hex(p1);
-        serial::write_str("\n");
+    paginacao::init();
+    if let Err(erro) = testar_paginacao() {
+        let _ = writeln!(serial::Serial, "paginacao: o teste falhou: {erro:?}");
     }
 
     // Interrupções de hardware: primeiro tudo no lugar (PIC remapeado, relógio
@@ -80,6 +81,32 @@ pub extern "C" fn _start() -> ! {
             }
         }
     }
+}
+
+// Prova, a cada boot, que sabemos criar endereços: este é o mesmo endereço que
+// derrubou o kernel com #PF na aula 2. Escreve por ele e lê pelo espelho
+// (HHDM): se os dois virem o mesmo valor, são dois nomes da mesma página.
+fn testar_paginacao() -> Result<(), paginacao::Erro> {
+    use paginacao::{ESCRITA, Erro, NAO_EXECUTA};
+    const VIRT: u64 = 0x7000_0000_0000;
+    const VALOR: u64 = 0xCAFE;
+
+    let fis = pmm::alloc_pages(1).ok_or(Erro::SemMemoria)?;
+    let espelho: *mut u64 = hhdm::ponteiro(fis).ok_or(Erro::SemHhdm)?;
+
+    paginacao::mapear(VIRT, fis, ESCRITA | NAO_EXECUTA)?;
+    // Seguro: VIRT acabou de ser ligado a uma página que é só nossa.
+    let lido = unsafe {
+        (VIRT as *mut u64).write_volatile(VALOR);
+        espelho.read_volatile()
+    };
+    paginacao::desmapear(VIRT)?;
+
+    let _ = writeln!(
+        serial::Serial,
+        "paginacao: {VIRT:#x} -> {fis:#x}, escrevi {VALOR:#x}, o espelho leu {lido:#x}"
+    );
+    Ok(())
 }
 
 // Dorme a CPU para sempre: hlt espera a proxima interrupcao em vez de gastar
