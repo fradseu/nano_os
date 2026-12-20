@@ -33,6 +33,11 @@ impl<P: Pintor> Console<P> {
         Console { pintor, celulas: vec![b' '; colunas * linhas], colunas, linhas, coluna: 0, linha: 0 }
     }
 
+    // Para desenhar fora da página, como na barra do alto.
+    pub fn pintor(&mut self) -> &mut P {
+        &mut self.pintor
+    }
+
     pub fn escrever(&mut self, texto: &str) {
         self.mostrar_cursor(false);
         // chars, e não bytes: em UTF-8 um "ç" são dois bytes, mas é uma letra.

@@ -16,7 +16,7 @@ use core::fmt::Write;
 use core::mem::size_of;
 
 use crate::saida::{self, Saida};
-use crate::{paginacao, pic, relogio, teclado, tss};
+use crate::{cpu, paginacao, pic, relogio, tarefa, teclado, tss};
 
 // Vetor de cada aparelho: a IRQ n do PIC chega no vetor VETOR_BASE + n.
 const VETOR_RELOGIO: u64 = pic::VETOR_BASE as u64; // IRQ 0
@@ -247,16 +247,6 @@ pub fn init() {
     saida::escrever("idt: carregada (20 excecoes da CPU, #DF na IST1, IRQs 0 e 1 nos vetores 32 e 33)\n");
 }
 
-// sti = "set interrupt flag": a partir daqui a CPU aceita interrupções de
-// hardware. Só pode ser chamado com a IDT carregada e o PIC remapeado; antes
-// disso, uma IRQ cairia num vetor sem tratador (ou num de exceção).
-pub fn ligar_interrupcoes() {
-    unsafe {
-        core::arch::asm!("sti", options(nomem, nostack));
-    }
-    saida::escrever("cpu: interrupcoes de hardware ligadas (sti)\n");
-}
-
 // Todos os stubs caem aqui. Não é uma função normal: "naked" = sem prólogo nem
 // epílogo gerados pelo compilador. Salvamos à mão os registradores que uma
 // função Rust pode estragar, chamamos o tratador e desfazemos tudo na volta.
@@ -298,7 +288,10 @@ extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
     match ctx.vetor {
         VETOR_RELOGIO => {
             relogio::tique();
+            // O aviso ao PIC vem ANTES da troca: esta função pode só voltar
+            // daqui a vários tiques, quando a tarefa atual tiver a vez de novo.
             pic::fim_de_interrupcao(0);
+            tarefa::ao_tique();
             return;
         }
         VETOR_TECLADO => {
@@ -330,14 +323,15 @@ extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
             core::arch::asm!("mov {}, rsp", out(reg) rsp_agora, options(nomem, nostack, preserves_flags));
         }
         let _ = writeln!(Saida, "  tratador rodando na pilha de emergencia: RSP agora={rsp_agora:#x}");
+        // Antes do #DF a CPU tentou um #PF, e o endereço ficou no CR2.
+        let cr2 = ler_cr2();
+        if let Some(nome) = tarefa::estourou_a_pilha(cr2) {
+            let _ = writeln!(Saida, "  a tarefa \"{nome}\" estourou a pilha: bateu na pagina de guarda em {cr2:#x}");
+        }
     }
 
     if ctx.vetor == 14 {
-        // No page fault, o CR2 guarda o endereço que o código tentou acessar.
-        let cr2: u64;
-        unsafe {
-            core::arch::asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags));
-        }
+        let cr2 = ler_cr2();
         let e = ctx.codigo_erro;
         let _ = writeln!(Saida, "  endereco acessado (CR2)={cr2:#x}");
         let _ = writeln!(
@@ -354,13 +348,14 @@ extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
     // consertar a causa só repetiria o erro para sempre. Ainda não sabemos
     // consertar nada, então paramos mostrando o diagnóstico.
     let _ = writeln!(Saida, "  fault/abort: voltar repetiria o erro. Parando a CPU.");
-    parar_cpu();
+    cpu::parar();
 }
 
-fn parar_cpu() -> ! {
-    loop {
-        unsafe {
-            core::arch::asm!("cli", "hlt", options(nomem, nostack));
-        }
+// No page fault, o CR2 guarda o endereço que o código tentou acessar.
+fn ler_cr2() -> u64 {
+    let cr2: u64;
+    unsafe {
+        core::arch::asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags));
     }
+    cr2
 }

@@ -3,12 +3,24 @@
 
 use core::fmt;
 
-use crate::{serial, tela};
+use crate::trava::Trava;
+use crate::{serial, tarefa, tela};
+
+// De quem é a vez de falar. Sem isto, duas tarefas misturariam as letras. Vale
+// por chamada: uma tarefa monta a linha inteira (format!) e escreve de uma vez.
+static VEZ: Trava<()> = Trava::nova(());
 
 pub fn escrever(texto: &str) {
-    // A serial vem primeiro: se a tela falhar, a mensagem já saiu.
-    serial::write_str(texto);
-    tela::escrever(texto);
+    let falou = VEZ.esperar(tarefa::ceder, |()| {
+        // A serial vem primeiro: se a tela falhar, a mensagem já saiu.
+        serial::write_str(texto);
+        tela::escrever(texto);
+    });
+    // Um erro não espera a vez: fala por cima, mas fala.
+    if falou.is_none() {
+        serial::write_str(texto);
+        tela::escrever(texto);
+    }
 }
 
 // Para usar com write!/writeln!, que formatam com {}.

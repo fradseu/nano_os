@@ -7,6 +7,7 @@ use crate::console::{Console, Pintor};
 use crate::fonte;
 use crate::framebuffer::{Cor, Erro, Quadro};
 use crate::saida::Saida;
+use crate::tarefa;
 use crate::trava::Trava;
 
 const FUNDO: Cor = 0x000D_1117;
@@ -66,12 +67,25 @@ pub fn init() -> Result<(), Erro> {
     Ok(())
 }
 
-// Nunca dá panic por causa da trava: se a tela estiver ocupada, este texto só
-// sai na serial. É o que deixa o panic acontecer até no meio de um desenho.
+// Se outra tarefa estiver desenhando, espera a vez. Num tratador ou num panic
+// não dá para esperar: aí este texto só sai na serial.
 pub fn escrever(texto: &str) {
-    TELA.tentar(|tela| {
+    TELA.esperar(tarefa::ceder, |tela| {
         if let Some(console) = tela {
             console.escrever(texto);
+        }
+    });
+}
+
+// No canto direito da barra azul.
+pub fn escrever_na_barra(texto: &str) {
+    TELA.esperar(tarefa::ceder, |tela| {
+        if let Some(console) = tela {
+            let letras = console.pintor();
+            let inicio = (letras.quadro.largura() / LARGURA_CELULA).saturating_sub(texto.len() + 1);
+            for (posicao, caractere) in texto.bytes().enumerate() {
+                letras.letra((inicio + posicao) * LARGURA_CELULA, ALTURA_CELULA / 2, caractere, TEXTO, AZUL);
+            }
         }
     });
 }
