@@ -4,13 +4,13 @@
 #   Uso: nano_os_start.run        (Ctrl+C desliga tudo)
 #
 # O Codespace não tem monitor. Por isso a imagem faz este caminho:
-#   QEMU (tela por VNC, 5900) -> websockify (6080) -> noVNC, no navegador
-# As duas portas só aceitam conexão de dentro da máquina. Quem leva a 6080 até
-# o seu navegador é o Codespace, e só para a sua conta.
+#   QEMU (tela por VNC, num socket) -> websockify (6080) -> noVNC, no navegador
+# O socket é um arquivo, não uma porta: assim só a 6080 aparece no Codespace.
+# Ela só aceita conexão de dentro da máquina. Quem a leva até o seu navegador é
+# o Codespace, e só para a sua conta.
 set -euo pipefail
 
-PORTA_VNC=5900
-PORTA_WEB=6080
+PORTA_WEB="${PORTA_WEB:-6080}"
 NOVNC=/usr/share/novnc
 PAGINA="vnc.html?autoconnect=true&resize=scale"
 
@@ -23,36 +23,44 @@ for programa in qemu-system-x86_64 xorriso websockify; do
     command -v "$programa" >/dev/null || { echo "Falta o programa: $programa"; exit 1; }
 done
 [ -f "$NOVNC/vnc.html" ] || { echo "Falta o noVNC em $NOVNC"; exit 1; }
-for porta in "$PORTA_VNC" "$PORTA_WEB"; do
-    if aberta "$porta"; then
-        echo "A porta $porta já está em uso. O nano_os já está ligado em outro terminal?"
-        exit 1
-    fi
-done
+if aberta "$PORTA_WEB"; then
+    echo "A porta $PORTA_WEB já está em uso. O nano_os já está ligado em outro terminal?"
+    exit 1
+fi
 
-# No Codespace o endereço é público na forma, mas pede o seu login do GitHub.
+TEMP="$(mktemp -d)"
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$TEMP"' EXIT
+VNC="$TEMP/vnc.sock"
+
+# O site: os arquivos do noVNC e uma página inicial que leva direto à tela.
+# Sem ela, abrir só o endereço da porta mostraria uma lista de arquivos.
+mkdir "$TEMP/web"
+ln -s "$NOVNC"/* "$TEMP/web/"
+echo "<!doctype html><title>nano_os</title><meta http-equiv=\"refresh\" content=\"0; url=$PAGINA\">" \
+    > "$TEMP/web/index.html"
+
+# No Codespace o endereço pede o seu login do GitHub.
 LOCAL="http://localhost:$PORTA_WEB/$PAGINA"
+ENDERECO="$LOCAL"
 if [ -n "${CODESPACE_NAME:-}" ]; then
     DOMINIO="${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
     ENDERECO="https://$CODESPACE_NAME-$PORTA_WEB.$DOMINIO/$PAGINA"
-else
-    ENDERECO="$LOCAL"
 fi
 
-websockify --web "$NOVNC" "127.0.0.1:$PORTA_WEB" "127.0.0.1:$PORTA_VNC" >/dev/null 2>&1 &
-PONTE=$!
-
-# A compilação pode demorar: só abre a página quando a tela do QEMU existir.
+# A compilação pode demorar. A porta 6080 só abre quando a tela do QEMU existe:
+# assim o aviso do VS Code nunca leva a uma tela que ainda não está lá.
+ponte() {
+    until [ -S "$VNC" ]; do sleep 0.3; done
+    exec websockify --web "$TEMP/web" --unix-target="$VNC" "127.0.0.1:$PORTA_WEB" >/dev/null 2>&1
+}
 abrir_tela() {
-    until aberta "$PORTA_VNC"; do sleep 0.3; done
+    until aberta "$PORTA_WEB"; do sleep 0.3; done
     printf '\n>>> Tela do nano_os: %s\n>>> Ctrl+C aqui desliga.\n\n' "$ENDERECO"
     # $BROWSER existe no terminal do VS Code e abre uma aba no seu navegador.
     if [ -n "${BROWSER:-}" ]; then "$BROWSER" "$LOCAL" >/dev/null 2>&1 || true; fi
 }
+ponte &
 abrir_tela &
-ABRIR=$!
-
-trap 'kill "$PONTE" "$ABRIR" 2>/dev/null || true' EXIT
 
 # O run.sh continua dono da compilação, da ISO e do QEMU. Aqui só entra a tela.
-"$RAIZ/run.sh" -vnc "127.0.0.1:$((PORTA_VNC - 5900))" -audio none
+"$RAIZ/run.sh" -vnc "unix:$VNC" -audio none

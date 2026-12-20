@@ -42,6 +42,9 @@ Para ver a tela do nano_os (o framebuffer) no navegador, dentro do Codespace:
 nano_os_start.run         # Ctrl+C desliga
 ```
 
+A aba abre sozinha no terminal do VS Code. Se não abrir, o endereço completo
+aparece no terminal, e abrir só a porta 6080 também leva à tela.
+
 Ele usa também o `novnc` e o `websockify`. Para funcionar sem o `./`, um atalho
 precisa estar no PATH (uma vez só):
 
