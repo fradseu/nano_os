@@ -1,51 +1,68 @@
-use core::ptr::write_volatile;
-use limine::request::FramebufferRequest;
+// Framebuffer: a região de memória que vira os pixels da tela. Este módulo só
+// sabe pintar pixel e retângulo. Letra é assunto do `tela`.
 
-use crate::serial;
+use limine::request::FramebufferRequest;
 
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static FRAMEBUFFER_REQUEST: FramebufferRequest = FramebufferRequest::new();
+static FRAMEBUFFER_REQUEST: FramebufferRequest = FramebufferRequest::new();
 
-pub fn draw_rect(x0: usize, y0: usize, width: usize, height: usize, rgb: u32) {
-    let Some(response) = FRAMEBUFFER_REQUEST.get_response() else {
-        serial::write_str("fb: sem resposta do Limine\n");
-        return;
-    };
+// 0x00RRGGBB, o formato comum de 32 bits: na memória fica B, G, R, 0.
+pub type Cor = u32;
 
-    let Some(fb) = response.framebuffers().next() else {
-        serial::write_str("fb: nenhum framebuffer disponivel\n");
-        return;
-    };
+#[derive(Clone, Copy, Debug)]
+pub enum Erro {
+    SemResposta,
+    SemTela,
+    BppDiferenteDe32,
+}
 
-    let fb_width = fb.width() as usize;
-    let fb_height = fb.height() as usize;
-    let pitch = fb.pitch() as usize;
-    let bpp = fb.bpp() as usize;
-    let addr = fb.addr();
+pub struct Quadro {
+    inicio: *mut u8,
+    largura: usize,
+    altura: usize,
+    pitch: usize, // bytes por linha: pode ser maior que largura * 4
+}
 
-    if bpp != 32 {
-        serial::write_str("fb: bpp diferente de 32 nao suportado ainda\n");
-        return;
+// Seguro: o ponteiro é para memória de vídeo, que vale em qualquer contexto.
+unsafe impl Send for Quadro {}
+
+impl Quadro {
+    pub fn obter() -> Result<Self, Erro> {
+        let resposta = FRAMEBUFFER_REQUEST.get_response().ok_or(Erro::SemResposta)?;
+        let fb = resposta.framebuffers().next().ok_or(Erro::SemTela)?;
+        if fb.bpp() != 32 {
+            return Err(Erro::BppDiferenteDe32);
+        }
+        Ok(Quadro {
+            inicio: fb.addr(),
+            largura: fb.width() as usize,
+            altura: fb.height() as usize,
+            pitch: fb.pitch() as usize,
+        })
     }
 
-    let x1 = (x0.saturating_add(width)).min(fb_width);
-    let y1 = (y0.saturating_add(height)).min(fb_height);
-    let start_x = x0.min(fb_width);
-    let start_y = y0.min(fb_height);
+    pub fn largura(&self) -> usize {
+        self.largura
+    }
 
-    // Formato comum em framebuffers 32-bit: 0x00RRGGBB em memória little-endian (B, G, R, 0)
-    let color = rgb & 0x00FF_FFFF;
+    pub fn altura(&self) -> usize {
+        self.altura
+    }
 
-    for y in start_y..y1 {
-        for x in start_x..x1 {
-            let offset = y * pitch + x * 4;
-            unsafe {
-                let pixel_ptr = addr.add(offset) as *mut u32;
-                write_volatile(pixel_ptr, color);
-            }
+    pub fn pixel(&mut self, x: usize, y: usize, cor: Cor) {
+        // A regra mora aqui: fora da tela, não escreve. Quem desenha não
+        // precisa lembrar dela.
+        if x < self.largura && y < self.altura {
+            unsafe { self.inicio.add(y * self.pitch + x * 4).cast::<u32>().write_volatile(cor) };
         }
     }
 
-    serial::write_str("fb: retangulo desenhado\n");
+    pub fn retangulo(&mut self, x: usize, y: usize, largura: usize, altura: usize, cor: Cor) {
+        for py in y..y.saturating_add(altura).min(self.altura) {
+            for px in x..x.saturating_add(largura).min(self.largura) {
+                self.pixel(px, py, cor);
+            }
+        }
+    }
 }

@@ -8,7 +8,7 @@
 // depois das 32 exceções.
 
 use crate::porta::{esperar, inb, outb};
-use crate::serial;
+use crate::saida;
 
 const MESTRE_CMD: u16 = 0x20;
 const MESTRE_DADOS: u16 = 0x21;
@@ -48,7 +48,7 @@ pub fn init() {
         outb(ESCRAVO_DADOS, 0xFF);
     }
 
-    serial::write_str("pic: IRQs remapeadas para os vetores 32..47 (todas bloqueadas)\n");
+    saida::escrever("pic: IRQs remapeadas para os vetores 32..47 (todas bloqueadas)\n");
 }
 
 // Libera uma IRQ, mexendo só no bit dela: lê a máscara atual, zera o bit e

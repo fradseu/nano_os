@@ -37,6 +37,18 @@ impl<T> Trava<T> {
         }
         resposta
     }
+
+    // Para quem pode desistir: se o dado estiver ocupado, devolve None na hora.
+    // Não desliga as interrupções: se uma delas tentar no meio, ela é que
+    // desiste. Serve para trabalho demorado, que não pode parar o relógio.
+    pub fn tentar<R>(&self, usar: impl FnOnce(&mut T) -> R) -> Option<R> {
+        if self.ocupada.swap(true, Ordering::Acquire) {
+            return None;
+        }
+        let resposta = usar(unsafe { &mut *self.dado.get() });
+        self.ocupada.store(false, Ordering::Release);
+        Some(resposta)
+    }
 }
 
 // Desliga e conta como estava antes, para ninguém religar cedo demais.

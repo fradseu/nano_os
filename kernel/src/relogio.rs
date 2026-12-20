@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::pic;
 use crate::porta::outb;
-use crate::serial::Serial;
+use crate::saida::Saida;
 
 pub const TIQUES_POR_SEGUNDO: u64 = 100;
 
@@ -34,7 +34,7 @@ pub fn init() {
     pic::liberar(0);
 
     let _ = writeln!(
-        Serial,
+        Saida,
         "relogio: PIT a {TIQUES_POR_SEGUNDO} Hz (divisor {divisor})"
     );
 }

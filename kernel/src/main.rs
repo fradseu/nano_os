@@ -3,6 +3,8 @@
 
 extern crate alloc;
 
+mod console;
+mod fonte;
 mod framebuffer;
 mod gdt;
 mod heap;
@@ -17,8 +19,10 @@ mod pic;
 mod pmm;
 mod porta;
 mod relogio;
+mod saida;
 mod serial;
 mod teclado;
+mod tela;
 mod trava;
 mod tss;
 
@@ -26,6 +30,9 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt::Write;
 use core::panic::PanicInfo;
 use limine::BaseRevision;
+
+use linha::Evento;
+use saida::Saida;
 
 #[used]
 #[unsafe(link_section = ".requests")]
@@ -49,19 +56,22 @@ pub extern "C" fn _start() -> ! {
     gdt::init();
     idt::init();
 
-    framebuffer::draw_rect(80, 60, 240, 120, 0x003B82F6);
-
     paginacao::init();
     if let Err(erro) = testar_paginacao() {
-        let _ = writeln!(serial::Serial, "paginacao: o teste falhou: {erro:?}");
+        let _ = writeln!(Saida, "paginacao: o teste falhou: {erro:?}");
     }
 
     // Sem heap, o primeiro Box derrubaria o kernel: melhor parar avisando.
     if let Err(erro) = heap::init() {
-        let _ = writeln!(serial::Serial, "heap: nao consegui criar: {erro:?}, parando");
+        let _ = writeln!(Saida, "heap: nao consegui criar: {erro:?}, parando");
         parar();
     }
     testar_heap();
+
+    // Sem tela o kernel continua vivo: a serial basta para contar o que houve.
+    if let Err(erro) = tela::init() {
+        let _ = writeln!(Saida, "tela: nao consegui criar: {erro:?}, seguindo so com a serial");
+    }
 
     // Interrupções de hardware: primeiro tudo no lugar (PIC remapeado, relógio
     // programado, IDT com tratador), só então o sti abre a porta.
@@ -75,25 +85,36 @@ pub extern "C" fn _start() -> ! {
     // teclado = bytes, layout = byte vira letra, linha = letras viram linha.
     let mut interpretador = layout::Interpretador::novo();
     let mut linha = linha::Linha::nova();
+    let _ = write!(Saida, "> ");
     loop {
         unsafe {
             core::arch::asm!("hlt", options(nomem, nostack));
         }
         while let Some(scancode) = teclado::ler_scancode() {
-            let Some(caractere) = interpretador.processar(scancode) else {
-                continue;
-            };
-            if let Some(texto) = linha.receber(caractere) {
-                let tiques = relogio::tiques();
-                let _ = writeln!(
-                    serial::Serial,
-                    "[{}.{:02} s] voce digitou: {texto}",
-                    tiques / relogio::TIQUES_POR_SEGUNDO,
-                    tiques % relogio::TIQUES_POR_SEGUNDO
-                );
+            if let Some(caractere) = interpretador.processar(scancode) {
+                mostrar(linha.receber(caractere));
             }
         }
     }
+}
+
+// O eco: mostra na hora o que foi digitado, como qualquer terminal.
+fn mostrar(evento: Evento) {
+    let _ = match evento {
+        Evento::Nada => Ok(()),
+        Evento::Entrou(caractere) => write!(Saida, "{caractere}"),
+        Evento::Apagou => write!(Saida, "\x08 \x08"),
+        Evento::Pronta(texto) => {
+            let tiques = relogio::tiques();
+            writeln!(
+                Saida,
+                "\n[{}.{:02} s] voce digitou: {texto}",
+                tiques / relogio::TIQUES_POR_SEGUNDO,
+                tiques % relogio::TIQUES_POR_SEGUNDO
+            )
+            .and_then(|()| write!(Saida, "> "))
+        }
+    };
 }
 
 // Prova, a cada boot, que sabemos criar endereços: este é o mesmo endereço que
@@ -116,7 +137,7 @@ fn testar_paginacao() -> Result<(), paginacao::Erro> {
     paginacao::desmapear(VIRT)?;
 
     let _ = writeln!(
-        serial::Serial,
+        Saida,
         "paginacao: {VIRT:#x} -> {fis:#x}, escrevi {VALOR:#x}, o espelho leu {lido:#x}"
     );
     Ok(())
@@ -132,14 +153,14 @@ fn testar_heap() {
         let mut texto = String::from("nano");
         texto.push_str("_os");
         let _ = writeln!(
-            serial::Serial,
+            Saida,
             "heap: Box {numero}, Vec com soma {}, String \"{texto}\"",
             quadrados.iter().sum::<u64>()
         );
     } // Aqui os três saem de cena e o Rust devolve a memória sozinho.
     let depois = heap::livres();
     let _ = writeln!(
-        serial::Serial,
+        Saida,
         "heap: {} bytes livres em {} pedaco(s), {}",
         depois.1,
         depois.0,
@@ -161,6 +182,6 @@ fn parar() -> ! {
 fn panic(info: &PanicInfo) -> ! {
     // O PanicInfo ja sabe se formatar: "panicked at arquivo:linha:coluna:"
     // seguido da mensagem. Assim o panic diz ONDE e POR QUE aconteceu.
-    let _ = writeln!(serial::Serial, "nano_os: PANIC! {info}");
+    let _ = writeln!(Saida, "nano_os: PANIC! {info}");
     parar();
 }

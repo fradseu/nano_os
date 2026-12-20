@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use crate::pic;
 use crate::porta::inb;
-use crate::serial;
+use crate::saida;
 
 const PORTA_DADOS: u16 = 0x60;
 const PORTA_STATUS: u16 = 0x64;
@@ -71,7 +71,7 @@ pub fn init() {
         }
     }
     pic::liberar(1);
-    serial::write_str("teclado: pronto (IRQ 1), digite algo e aperte Enter\n");
+    saida::escrever("teclado: pronto (IRQ 1), digite algo e aperte Enter\n");
 }
 
 // Chamado pelo tratador da IRQ 1, com as interrupções desligadas: lê o byte

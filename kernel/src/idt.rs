@@ -15,7 +15,7 @@
 use core::fmt::Write;
 use core::mem::size_of;
 
-use crate::serial::{self, Serial};
+use crate::saida::{self, Saida};
 use crate::{paginacao, pic, relogio, teclado, tss};
 
 // Vetor de cada aparelho: a IRQ n do PIC chega no vetor VETOR_BASE + n.
@@ -244,7 +244,7 @@ pub fn init() {
         );
     }
 
-    serial::write_str("idt: carregada (20 excecoes da CPU, #DF na IST1, IRQs 0 e 1 nos vetores 32 e 33)\n");
+    saida::escrever("idt: carregada (20 excecoes da CPU, #DF na IST1, IRQs 0 e 1 nos vetores 32 e 33)\n");
 }
 
 // sti = "set interrupt flag": a partir daqui a CPU aceita interrupções de
@@ -254,7 +254,7 @@ pub fn ligar_interrupcoes() {
     unsafe {
         core::arch::asm!("sti", options(nomem, nostack));
     }
-    serial::write_str("cpu: interrupcoes de hardware ligadas (sti)\n");
+    saida::escrever("cpu: interrupcoes de hardware ligadas (sti)\n");
 }
 
 // Todos os stubs caem aqui. Não é uma função normal: "naked" = sem prólogo nem
@@ -314,13 +314,13 @@ extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
     // O breakpoint é um trap: o RIP já aponta para depois do int3, então
     // voltar é seguro e o kernel continua de onde parou.
     if ctx.vetor == 3 {
-        let _ = writeln!(Serial, "EXCECAO {nome} (trap) em RIP={:#x}: seguindo em frente", ctx.rip);
+        let _ = writeln!(Saida, "EXCECAO {nome} (trap) em RIP={:#x}: seguindo em frente", ctx.rip);
         return;
     }
 
-    let _ = writeln!(Serial, "\nEXCECAO {nome} (vetor {})", ctx.vetor);
-    let _ = writeln!(Serial, "  RIP={:#x}  codigo de erro={:#x}", ctx.rip, ctx.codigo_erro);
-    let _ = writeln!(Serial, "  RSP={:#x}  RFLAGS={:#x}  CS={:#x}", ctx.rsp, ctx.rflags, ctx.cs);
+    let _ = writeln!(Saida, "\nEXCECAO {nome} (vetor {})", ctx.vetor);
+    let _ = writeln!(Saida, "  RIP={:#x}  codigo de erro={:#x}", ctx.rip, ctx.codigo_erro);
+    let _ = writeln!(Saida, "  RSP={:#x}  RFLAGS={:#x}  CS={:#x}", ctx.rsp, ctx.rflags, ctx.cs);
 
     if ctx.vetor == 8 {
         // O RSP acima é o da hora do erro (a pilha quebrada). Este aqui é o
@@ -329,7 +329,7 @@ extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
         unsafe {
             core::arch::asm!("mov {}, rsp", out(reg) rsp_agora, options(nomem, nostack, preserves_flags));
         }
-        let _ = writeln!(Serial, "  tratador rodando na pilha de emergencia: RSP agora={rsp_agora:#x}");
+        let _ = writeln!(Saida, "  tratador rodando na pilha de emergencia: RSP agora={rsp_agora:#x}");
     }
 
     if ctx.vetor == 14 {
@@ -339,9 +339,9 @@ extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
             core::arch::asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags));
         }
         let e = ctx.codigo_erro;
-        let _ = writeln!(Serial, "  endereco acessado (CR2)={cr2:#x}");
+        let _ = writeln!(Saida, "  endereco acessado (CR2)={cr2:#x}");
         let _ = writeln!(
-            Serial,
+            Saida,
             "  causa: {} {}",
             if e & 1 != 0 { "violacao de protecao" } else { "pagina nao mapeada" },
             if e & 2 != 0 { "(escrita)" } else { "(leitura)" }
@@ -353,7 +353,7 @@ extern "C" fn tratar_interrupcao(ctx: &mut Contexto) {
     // Fault ou abort: o RIP aponta para a instrução que falhou. Voltar sem
     // consertar a causa só repetiria o erro para sempre. Ainda não sabemos
     // consertar nada, então paramos mostrando o diagnóstico.
-    let _ = writeln!(Serial, "  fault/abort: voltar repetiria o erro. Parando a CPU.");
+    let _ = writeln!(Saida, "  fault/abort: voltar repetiria o erro. Parando a CPU.");
     parar_cpu();
 }
 

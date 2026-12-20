@@ -13,7 +13,7 @@
 use core::arch::asm;
 use core::fmt::Write;
 
-use crate::serial::Serial;
+use crate::saida::Saida;
 use crate::{hhdm, pmm};
 
 pub const TAMANHO_PAGINA: u64 = 4096;
@@ -164,10 +164,10 @@ pub fn desmapear(virt: u64) -> Result<u64, Erro> {
 
 // Diagnóstico: imprime cada andar do caminho, com a linha e o conteúdo.
 pub fn mostrar_caminho(virt: u64) {
-    let _ = writeln!(Serial, "caminho de {virt:#x}:");
+    let _ = writeln!(Saida, "caminho de {virt:#x}:");
     let _ = caminhar(virt, |nivel, valor| {
         let _ = writeln!(
-            Serial,
+            Saida,
             "  {:<4} linha {:>3} -> {valor:#x}{}",
             NOMES[nivel],
             indice(virt, nivel),
@@ -181,16 +181,16 @@ pub fn mostrar_caminho(virt: u64) {
         );
     });
     match traduzir(virt) {
-        Some(fis) => writeln!(Serial, "  fisico = {fis:#x}"),
-        None => writeln!(Serial, "  fisico = nenhum (nao mapeado)"),
+        Some(fis) => writeln!(Saida, "  fisico = {fis:#x}"),
+        None => writeln!(Saida, "  fisico = nenhum (nao mapeado)"),
     }
     .ok();
 }
 
 pub fn init() {
     let Some(desloc) = hhdm::deslocamento() else {
-        let _ = writeln!(Serial, "paginacao: sem HHDM do Limine");
+        let _ = writeln!(Saida, "paginacao: sem HHDM do Limine");
         return;
     };
-    let _ = writeln!(Serial, "paginacao: CR3={:#x}, HHDM em {desloc:#x}", ler_cr3());
+    let _ = writeln!(Saida, "paginacao: CR3={:#x}, HHDM em {desloc:#x}", ler_cr3());
 }
