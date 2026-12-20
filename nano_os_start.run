@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# nano_os_start.run: liga o nano_os e mostra a tela dele no navegador.
+#
+#   Uso: nano_os_start.run        (Ctrl+C desliga tudo)
+#
+# O Codespace não tem monitor. Por isso a imagem faz este caminho:
+#   QEMU (tela por VNC, 5900) -> websockify (6080) -> noVNC, no navegador
+# As duas portas só aceitam conexão de dentro da máquina. Quem leva a 6080 até
+# o seu navegador é o Codespace, e só para a sua conta.
+set -euo pipefail
+
+PORTA_VNC=5900
+PORTA_WEB=6080
+NOVNC=/usr/share/novnc
+PAGINA="vnc.html?autoconnect=true&resize=scale"
+
+# readlink: acha a pasta do projeto mesmo quando chamado pelo atalho do PATH.
+RAIZ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+
+aberta() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+for programa in qemu-system-x86_64 xorriso websockify; do
+    command -v "$programa" >/dev/null || { echo "Falta o programa: $programa"; exit 1; }
+done
+[ -f "$NOVNC/vnc.html" ] || { echo "Falta o noVNC em $NOVNC"; exit 1; }
+for porta in "$PORTA_VNC" "$PORTA_WEB"; do
+    if aberta "$porta"; then
+        echo "A porta $porta já está em uso. O nano_os já está ligado em outro terminal?"
+        exit 1
+    fi
+done
+
+# No Codespace o endereço é público na forma, mas pede o seu login do GitHub.
+LOCAL="http://localhost:$PORTA_WEB/$PAGINA"
+if [ -n "${CODESPACE_NAME:-}" ]; then
+    DOMINIO="${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
+    ENDERECO="https://$CODESPACE_NAME-$PORTA_WEB.$DOMINIO/$PAGINA"
+else
+    ENDERECO="$LOCAL"
+fi
+
+websockify --web "$NOVNC" "127.0.0.1:$PORTA_WEB" "127.0.0.1:$PORTA_VNC" >/dev/null 2>&1 &
+PONTE=$!
+
+# A compilação pode demorar: só abre a página quando a tela do QEMU existir.
+abrir_tela() {
+    until aberta "$PORTA_VNC"; do sleep 0.3; done
+    printf '\n>>> Tela do nano_os: %s\n>>> Ctrl+C aqui desliga.\n\n' "$ENDERECO"
+    # $BROWSER existe no terminal do VS Code e abre uma aba no seu navegador.
+    if [ -n "${BROWSER:-}" ]; then "$BROWSER" "$LOCAL" >/dev/null 2>&1 || true; fi
+}
+abrir_tela &
+ABRIR=$!
+
+trap 'kill "$PONTE" "$ABRIR" 2>/dev/null || true' EXIT
+
+# O run.sh continua dono da compilação, da ISO e do QEMU. Aqui só entra a tela.
+"$RAIZ/run.sh" -vnc "127.0.0.1:$((PORTA_VNC - 5900))" -audio none

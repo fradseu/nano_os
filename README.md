@@ -36,6 +36,19 @@ interrupção e exceção que a CPU disparou:
 RAIOX=1 ./run.sh          # grava em qemu-int.log
 ```
 
+Para ver a tela do nano_os (o framebuffer) no navegador, dentro do Codespace:
+
+```bash
+nano_os_start.run         # Ctrl+C desliga
+```
+
+Ele usa também o `novnc` e o `websockify`. Para funcionar sem o `./`, um atalho
+precisa estar no PATH (uma vez só):
+
+```bash
+ln -s "$PWD/nano_os_start.run" ~/.local/bin/
+```
+
 ## Estrutura
 
 | Arquivo | O que faz |
@@ -49,6 +62,7 @@ RAIOX=1 ./run.sh          # grava em qemu-int.log
 | `kernel/src/framebuffer.rs` | Desenho direto na memória de vídeo |
 | `limine.conf` | Configuração do bootloader |
 | `run.sh` | Compila, monta a ISO e roda no QEMU |
+| `nano_os_start.run` | Chama o `run.sh` e mostra a tela no navegador |
 
 ## Próximos passos
 
